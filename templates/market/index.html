@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Microburbs Market Data Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      body {
+        font-family: "Inter", sans-serif;
+        background-color: #f1f5f9;
+      }
+      .dashboard-card {
+        box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1),
+          0 4px 6px -2px rgba(0, 0, 0, 0.05);
+      }
+    </style>
+  </head>
+  <body class="p-4 sm:p-8">
+    <div
+      class="max-w-6xl mx-auto dashboard-card bg-white p-6 md:p-10 rounded-xl"
+    >
+      <h1 class="text-3xl font-extrabold text-indigo-700 mb-2">
+        Property Market Insights
+      </h1>
+      <p class="text-gray-500 mb-6 border-b pb-4">
+        Accessing time-series market data from your Flask API endpoint
+        <code class="bg-gray-100 p-1 rounded-md text-sm">/api/market</code>.
+        Data reloads automatically on filter change.
+      </p>
+
+      <div
+        class="grid grid-cols-1 md:grid-cols-3 gap-6 bg-gray-50 p-6 rounded-lg mb-8 shadow-inner"
+      >
+        <div>
+          <label
+            for="suburb-select"
+            class="block text-sm font-medium text-gray-700 mb-2"
+            >Suburb</label
+          >
+          <select
+            id="suburb-select"
+            class="w-full border-gray-300 rounded-lg shadow-sm focus:border-indigo-500 focus:ring-indigo-500 transition duration-150 p-2"
+          >
+            <option value="Belmont North">Belmont North</option>
+            <option value="Sydney">Sydney</option>
+            <option value="Melbourne">Melbourne</option>
+            <option value="Adelaide">Adelaide</option>
+          </select>
+        </div>
+
+        <div>
+          <label
+            for="metric-select"
+            class="block text-sm font-medium text-gray-700 mb-2"
+            >Metric</label
+          >
+          <select
+            id="metric-select"
+            class="w-full border-gray-300 rounded-lg shadow-sm focus:border-indigo-500 focus:ring-indigo-500 transition duration-150 p-2"
+          >
+            <option value="sell_price" selected>Median Sell Price</option>
+            <option value="rent_yield">Rental Yield</option>
+          </select>
+        </div>
+
+        <div>
+          <label
+            for="type-select"
+            class="block text-sm font-medium text-gray-700 mb-2"
+            >Property Type</label
+          >
+          <select
+            id="type-select"
+            class="w-full border-gray-300 rounded-lg shadow-sm focus:border-indigo-500 focus:ring-indigo-500 transition duration-150 p-2"
+          >
+            <option value="house" selected>House</option>
+            <option value="unit">Unit / Apartment</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="status-message" class="mb-4 text-gray-600"></div>
+
+      <div id="table-container" class="mt-4"></div>
+
+      <div
+        id="pagination-controls"
+        class="flex justify-between items-center mt-6"
+      ></div>
+    </div>
+
+    <script>
+      const FLASK_API_URL = "http://127.0.0.1:5000/api/market";
+      const ITEMS_PER_PAGE = 15;
+      const statusEl = document.getElementById("status-message");
+      const tableContainerEl = document.getElementById("table-container");
+      const paginationEl = document.getElementById("pagination-controls");
+
+      let state = {
+        data: [],
+        currentPage: 1,
+        filters: {
+          suburb: document.getElementById("suburb-select").value,
+          metric: document.getElementById("metric-select").value,
+          property_type: document.getElementById("type-select").value,
+        },
+        isFetching: false,
+      };
+
+      const debounce = (func, delay) => {
+        let timeoutId;
+        return (...args) => {
+          clearTimeout(timeoutId);
+          timeoutId = setTimeout(() => func.apply(this, args), delay);
+        };
+      };
+
+      const handleFilterChange = () => {
+        state.filters.suburb = document.getElementById("suburb-select").value;
+        state.filters.metric = document.getElementById("metric-select").value;
+        state.filters.property_type =
+          document.getElementById("type-select").value;
+        state.currentPage = 1;
+        fetchMarketData();
+      };
+
+      const fetchMarketData = async () => {
+        if (state.isFetching) return;
+        state.isFetching = true;
+        statusEl.innerHTML = `
+                <div class="flex items-center space-x-2 text-indigo-600 font-semibold">
+                    <svg class="animate-spin h-5 w-5" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <span>Loading data for ${state.filters.suburb}...</span>
+                </div>
+            `;
+
+        tableContainerEl.innerHTML = "";
+        paginationEl.innerHTML = "";
+
+        const params = new URLSearchParams(state.filters);
+        const fullUrl = `${FLASK_API_URL}?${params.toString()}`;
+
+        try {
+          const response = await fetch(fullUrl);
+          const data = await response.json();
+
+          if (!response.ok) {
+            throw new Error(data.error || `HTTP Error ${response.status}`);
+          }
+
+          state.data = data.time_series || [];
+          state.isFetching = false;
+          renderDashboard();
+        } catch (error) {
+          state.isFetching = false;
+          state.data = [];
+          statusEl.innerHTML = `
+                    <div class="bg-red-100 text-red-800 p-4 border border-red-400 rounded-lg">
+                        <strong class="font-bold">Error:</strong> 
+                        ${error.message}. Please ensure your Flask API is running.
+                    </div>
+                `;
+          tableContainerEl.innerHTML = "";
+          paginationEl.innerHTML = "";
+          console.error("Fetch error:", error);
+        }
+      };
+
+      const debouncedFetch = debounce(handleFilterChange, 300);
+
+      const formatValue = (value) => {
+        const isPrice = state.filters.metric === "sell_price";
+
+        if (typeof value === "number") {
+          if (isPrice) {
+            return new Intl.NumberFormat("en-AU", {
+              style: "currency",
+              currency: "AUD",
+              minimumFractionDigits: 0,
+            }).format(value);
+          } else {
+            return `${(value * 100).toFixed(2)}%`;
+          }
+        }
+        return value || "-";
+      };
+
+      const renderTable = () => {
+        const data = state.data;
+        if (data.length === 0) {
+          statusEl.innerHTML = `<div class="bg-yellow-100 text-yellow-800 p-4 rounded-lg">No time series data available for the current selection.</div>`;
+          tableContainerEl.innerHTML = "";
+          return;
+        }
+
+        const startIndex = (state.currentPage - 1) * ITEMS_PER_PAGE;
+        const endIndex = Math.min(startIndex + ITEMS_PER_PAGE, data.length);
+        const paginatedData = data.slice(startIndex, endIndex);
+
+        statusEl.innerHTML = `
+                <p class="text-sm text-gray-700">
+                    Showing entries ${startIndex + 1} to ${endIndex} of ${
+          data.length
+        } total.
+                </p>
+            `;
+
+        let htmlContent = `<div class="overflow-x-auto"><table class="min-w-full divide-y divide-gray-200 border border-gray-100 rounded-xl shadow-md">`;
+
+        const headers = Object.keys(data[0]);
+        htmlContent += `<thead class="bg-indigo-600"><tr class="text-left">`;
+        headers.forEach((header) => {
+          const displayHeader =
+            header === "date" ? "Date" : header.replace(" Value", "");
+          htmlContent += `<th class="px-6 py-3 text-xs font-bold text-white uppercase tracking-wider">${displayHeader}</th>`;
+        });
+        htmlContent += `</tr></thead>`;
+
+        htmlContent += `<tbody class="bg-white divide-y divide-gray-100">`;
+        paginatedData.forEach((row) => {
+          htmlContent += `<tr class="hover:bg-gray-50">`;
+          headers.forEach((header) => {
+            let value = row[header];
+            let cellClasses = "px-6 py-4 whitespace-nowrap text-sm";
+
+            if (header === "date") {
+              cellClasses += " font-medium text-gray-900";
+            } else if (header.includes("Value")) {
+              value = formatValue(value);
+              cellClasses += " text-right text-gray-700 font-mono";
+            } else {
+              cellClasses += " text-gray-700";
+            }
+
+            htmlContent += `<td class="${cellClasses}">${value}</td>`;
+          });
+          htmlContent += `</tr>`;
+        });
+        htmlContent += `</tbody></table></div>`;
+
+        tableContainerEl.innerHTML = htmlContent;
+      };
+
+      const renderPagination = () => {
+        const totalItems = state.data.length;
+        const totalPages = Math.ceil(totalItems / ITEMS_PER_PAGE);
+
+        if (totalPages <= 1) {
+          paginationEl.innerHTML = "";
+          return;
+        }
+
+        let paginationHtml = `<nav class="relative z-0 inline-flex rounded-md shadow-sm -space-x-px" aria-label="Pagination">`;
+
+        const isPrevDisabled = state.currentPage === 1;
+        paginationHtml += `
+                <button onclick="setPage(${state.currentPage - 1})" ${
+          isPrevDisabled ? "disabled" : ""
+        }
+                    class="relative inline-flex items-center px-2 py-2 rounded-l-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 ${
+                      isPrevDisabled
+                        ? "opacity-50 cursor-not-allowed"
+                        : "text-indigo-600"
+                    }">
+                    <svg class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M12.707 5.293a1 1 0 010 1.414L9.414 10l3.293 3.293a1 1 0 01-1.414 1.414l-4-4a1 1 0 010-1.414l4-4a1 1 0 011.414 0z" clip-rule="evenodd" /></svg>
+                </button>`;
+
+        const pagesToShow = [state.currentPage];
+        if (state.currentPage < totalPages) {
+          pagesToShow.push(state.currentPage + 1);
+        }
+
+        if (totalPages > 2 && state.currentPage < totalPages - 1) {
+          if (state.currentPage + 1 < totalPages - 1) {
+            paginationHtml += `<span class="relative inline-flex items-center px-4 py-2 border border-gray-300 bg-white text-sm font-medium text-gray-700">...</span>`;
+          }
+          pagesToShow.push(totalPages);
+        } else if (totalPages > 1 && state.currentPage !== totalPages) {
+          pagesToShow.push(totalPages);
+        }
+
+        const uniquePages = Array.from(new Set(pagesToShow)).sort(
+          (a, b) => a - b
+        );
+
+        uniquePages.forEach((page) => {
+          const isActive = page === state.currentPage;
+          paginationHtml += `
+                    <button onclick="setPage(${page})"
+                        class="relative inline-flex items-center px-4 py-2 border text-sm font-medium 
+                        ${
+                          isActive
+                            ? "z-10 bg-indigo-50 border-indigo-500 text-indigo-600"
+                            : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
+                        }">
+                        ${page}
+                    </button>`;
+        });
+
+        const isNextDisabled = state.currentPage === totalPages;
+        paginationHtml += `
+                <button onclick="setPage(${state.currentPage + 1})" ${
+          isNextDisabled ? "disabled" : ""
+        }
+                    class="relative inline-flex items-center px-2 py-2 rounded-r-md border border-gray-300 bg-white text-sm font-medium text-gray-500 hover:bg-gray-50 ${
+                      isNextDisabled
+                        ? "opacity-50 cursor-not-allowed"
+                        : "text-indigo-600"
+                    }">
+                    <svg class="h-5 w-5" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M7.293 14.707a1 1 0 010-1.414L10.586 10 7.293 6.707a1 1 0 011.414-1.414l4 4a1 1 0 010 1.414l-4 4a1 1 0 01-1.414 0z" clip-rule="evenodd" /></svg>
+                </button>`;
+
+        paginationHtml += `</nav>`;
+        paginationEl.innerHTML = paginationHtml;
+      };
+
+      window.setPage = (page) => {
+        const totalPages = Math.ceil(state.data.length / ITEMS_PER_PAGE);
+        if (page >= 1 && page <= totalPages) {
+          state.currentPage = page;
+          renderTable();
+          renderPagination();
+        }
+      };
+
+      const renderDashboard = () => {
+        if (
+          state.currentPage * ITEMS_PER_PAGE > state.data.length &&
+          state.data.length > 0
+        ) {
+          state.currentPage = 1;
+        }
+        renderTable();
+        renderPagination();
+      };
+
+      window.onload = () => {
+        document
+          .getElementById("suburb-select")
+          .addEventListener("change", debouncedFetch);
+        document
+          .getElementById("metric-select")
+          .addEventListener("change", debouncedFetch);
+        document
+          .getElementById("type-select")
+          .addEventListener("change", debouncedFetch);
+
+        fetchMarketData();
+      };
+    </script>
+  </body>
+</html>
